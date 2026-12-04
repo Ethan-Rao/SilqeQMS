@@ -209,7 +209,7 @@ def test_weekly_brief_nre_dashboard_current_quarter(app):
         assert dash["project_count"] == 4
         assert dash["payments_received"] == Decimal("75.00")
         assert dash["invoiced_awaiting"] == Decimal("1600.00")
-        assert dash["still_to_invoice"] == Decimal("0")
+        assert dash["still_to_invoice"] == Decimal("1200.00")
         assert {o.order_number for o in dash["orders"]} == {"NRE-Q-IN", "NRE-Q-HALF"}
         customers = dash["customers_by_id"]
         rows = [

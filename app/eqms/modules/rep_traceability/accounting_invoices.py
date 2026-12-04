@@ -151,6 +151,25 @@ def record_accounting_invoice(
             existing.invoice_total = total
         group = existing.group
         linked = group.order_number if group is not None else None
+        if (
+            (order_number or "").strip()
+            and group is not None
+            and group.sales_order_id is None
+        ):
+            sales_order = find_sales_order_by_normalized_number(session, order_number)
+            if sales_order is None:
+                raise AccountingInvoiceLoadError(f"No sales order for {order_number}")
+            target = sales_order.accounting_invoice_group
+            if target is None:
+                group.sales_order_id = sales_order.id
+                group.order_number = sales_order.order_number
+                if group.status == "No Invoice":
+                    group.status = "Open"
+            else:
+                existing.group_id = target.id
+                session.flush()
+            linked = sales_order.order_number
+            changed = True
         return {
             "action": "updated" if changed else "unchanged",
             "invoice_number": number,

@@ -256,7 +256,8 @@ def test_default_window_includes_fully_invoiced_and_omits_paid(app):
         assert dash["project_count"] == 3
         assert dash["payments_received"] == Decimal("25.00")
         assert dash["invoiced_awaiting"] == Decimal("40.00")
-        assert dash["still_to_invoice"] == Decimal("0")
+        assert dash["still_to_invoice"] == Decimal("1565.00")
+        assert dash["invoice_total"] == Decimal("0")
 
 
 def test_tiles_include_invoice_dates_the_table_hides(app):
@@ -317,7 +318,7 @@ def test_tiles_include_invoice_dates_the_table_hides(app):
         assert dash["project_count"] == 3
         assert dash["invoiced_awaiting"] == Decimal("9470.00")
         assert dash["payments_received"] == Decimal("4982.50")
-        assert dash["still_to_invoice"] == Decimal("0")
+        assert dash["still_to_invoice"] == Decimal("4640.00")
 
 
 def test_paid_and_fully_invoiced_split_across_tiles_and_table(app):
@@ -352,6 +353,7 @@ def test_paid_and_fully_invoiced_split_across_tiles_and_table(app):
         assert dash["project_count"] == 2
         assert dash["payments_received"] == Decimal("100.00")
         assert dash["invoiced_awaiting"] == Decimal("80.00")
+        assert dash["still_to_invoice"] == Decimal("180.00")
         assert {o.order_number for o in dash["orders"]} == {"PAID1", "INV1"}
 
 

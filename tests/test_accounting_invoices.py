@@ -204,6 +204,68 @@ def test_record_one_invoice_does_not_replace_the_set(app):
         assert group.quote_history_order_total == Decimal("346.50")
 
 
+def test_unlinked_invoice_links_without_changing_its_date(app):
+    with session_scope(app) as session:
+        customer = Customer(company_key="ABRYX", facility_name="Abryx, Inc.", customer_type="nre")
+        session.add(customer)
+        session.flush()
+        order = SalesOrder(
+            order_number="0000385",
+            order_date=date(2026, 8, 11),
+            customer_id=customer.id,
+            source="manual",
+            status="completed",
+            order_amount=Decimal("7590.00"),
+            order_type="nre_project",
+        )
+        session.add(order)
+        session.flush()
+        group = AccountingInvoiceGroup(
+            sales_order_id=order.id,
+            order_number="0000385",
+            status="Partly invoiced",
+            quote_history_order_total=Decimal("7590.00"),
+        )
+        session.add(group)
+        session.flush()
+        session.add(
+            AccountingInvoice(
+                group_id=group.id,
+                invoice_number="0000400",
+                invoice_date=date(2026, 8, 11),
+                invoice_total=Decimal("3795.00"),
+                payment="Paid",
+                open_balance=None,
+            )
+        )
+        loose = AccountingInvoiceGroup(sales_order_id=None, order_number=None, status="Open")
+        session.add(loose)
+        session.flush()
+        session.add(
+            AccountingInvoice(
+                group_id=loose.id,
+                invoice_number="0000476",
+                invoice_date=date(2026, 11, 30),
+                invoice_total=Decimal("3795.00"),
+                payment="Open",
+                open_balance=Decimal("3795.00"),
+            )
+        )
+        session.flush()
+        result = record_accounting_invoice(
+            session,
+            invoice_number="0000476",
+            invoice_date=date(2026, 11, 30),
+            invoice_total=Decimal("3795.00"),
+            order_number="0000385",
+        )
+        linked = session.query(AccountingInvoice).filter_by(invoice_number="0000476").one()
+        assert result["order_number"] == "0000385"
+        assert linked.invoice_date == date(2026, 11, 30)
+        assert linked.payment == "Open"
+        assert linked.group_id == group.id
+
+
 def test_distributor_billing_order_adds_no_customer_units():
     from types import SimpleNamespace
 

@@ -550,13 +550,16 @@ def weekly_brief_send():
 
     nre_dash = compute_open_nre_dashboard(s, start_date=quarter_start, end_date=today)
     catheter_acct = accounting_for_page(s, start=quarter_start, end=today, page="catheter")
-    nre_acct = accounting_for_page(s, start=quarter_start, end=today, page="nre")
-    nre_all = accounting_for_page(s, start=None, end=None, page="nre")
 
     from app.eqms.modules.nre_projects.models import NREProjectEntry
+    from decimal import Decimal
+
+    from app.eqms.modules.nre_projects.service import (
+        nre_amount_still_to_invoice,
+        nre_invoice_total_by_invoice_date,
+        nre_orders_still_to_invoice,
+    )
     from app.eqms.modules.rep_traceability.accounting_display import (
-        open_nre_card_amounts,
-        open_nre_projects,
         orders_still_needing_invoice,
     )
     from app.eqms.modules.rep_traceability.models import DistributionLogEntry, SalesOrder
@@ -580,15 +583,37 @@ def weekly_brief_send():
     for row in needs:
         row["shipped_on"] = dist_ship.get(row["order_id"]) or order_ship.get(row["order_id"])
 
-    all_ids = [row["order_id"] for row in nre_all["orders"]]
+    still_orders = nre_orders_still_to_invoice(s)
+    still_ids = [order.id for order in still_orders]
     tracker_status = {}
-    if all_ids:
-        for entry in s.query(NREProjectEntry).filter(NREProjectEntry.sales_order_id.in_(all_ids)):
+    if still_ids:
+        for entry in s.query(NREProjectEntry).filter(NREProjectEntry.sales_order_id.in_(still_ids)):
             tracker_status[entry.sales_order_id] = entry.invoice_status or ""
-    for row in nre_all["orders"]:
-        row["tracker_status"] = tracker_status.get(row["order_id"], "")
-    open_rows = open_nre_projects(nre_all["orders"])
-    still_all, open_all = open_nre_card_amounts(nre_all["orders"])
+    open_rows = []
+    for order in still_orders:
+        group = order.accounting_invoice_group
+        invoices = []
+        if group is not None:
+            invoices = [
+                {
+                    "number": inv.invoice_number,
+                    "date": inv.invoice_date,
+                    "total": inv.invoice_total,
+                    "payment": inv.payment,
+                }
+                for inv in sorted(group.invoices, key=lambda item: item.invoice_number)
+            ]
+        open_rows.append({
+            "customer_name": order.customer.facility_name if order.customer else "",
+            "order_number": order.order_number,
+            "order_date": order.order_date,
+            "order_amount": order.order_amount,
+            "amount": order.order_amount,
+            "invoices": invoices,
+            "tracker_status": tracker_status.get(order.id, ""),
+        })
+    still_all = sum((nre_amount_still_to_invoice(order) for order in still_orders), Decimal("0"))
+    nre_quarter_invoiced = nre_invoice_total_by_invoice_date(s, quarter_start, today)
 
     # 6. Subject.
     subject = (request.form.get("subject") or "").strip() or "Silq eQMS — Weekly Brief"
@@ -603,8 +628,7 @@ def weekly_brief_send():
         payment_rows=payment_rows,
         nre_dash_project_count=nre_dash["project_count"],
         nre_dash_customer_count=nre_dash["customer_count"],
-        nre_invoice_total=nre_acct["invoice_total"],
-        nre_open_balance=open_all,
+        nre_invoice_total=nre_quarter_invoiced,
         nre_dash_still_to_invoice=still_all,
         brief_needs_invoice=needs,
         catheter_invoice_total=catheter_acct["invoice_total"],

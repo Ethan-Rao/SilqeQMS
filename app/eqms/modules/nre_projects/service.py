@@ -27,7 +27,15 @@ from app.eqms.modules.rep_traceability.service import (
 
 
 def is_nre_dashboard_order(order) -> bool:
-    """NRE-typed, not cancelled, and no catheter SKU lines (D72)."""
+    """NRE-typed, not cancelled, and no catheter SKU lines (D72).
+
+    National Institutes of Health orders stay in the database and stay out of
+    the NRE dashboard, its cards, and the weekly brief.
+    """
+    from app.eqms.modules.rep_traceability.accounting_invoices import EXCLUDED_ORDER_NUMBERS
+
+    if (getattr(order, "order_number", None) or "") in EXCLUDED_ORDER_NUMBERS:
+        return False
     if getattr(order, "order_type", None) != ORDER_TYPE_NRE_PROJECT:
         return False
     if (getattr(order, "status", None) or "") == "cancelled":
@@ -688,6 +696,73 @@ def is_settled(order: SalesOrder) -> bool:
     return (order.nre_invoice_status or "").strip() == SETTLED_STATUS
 
 
+def nre_linked_invoice_total(order: SalesOrder) -> Decimal:
+    """Recorded invoice totals linked to this order. Unpaid balances are not used."""
+    from app.eqms.modules.rep_traceability.accounting_invoices import EXCLUDED_INVOICE_NUMBERS
+
+    group = getattr(order, "accounting_invoice_group", None)
+    if group is None:
+        return Decimal("0")
+    total = Decimal("0")
+    for inv in group.invoices:
+        if inv.invoice_number in EXCLUDED_INVOICE_NUMBERS:
+            continue
+        total += Decimal("0") if inv.invoice_total is None else Decimal(str(inv.invoice_total))
+    return total
+
+
+def nre_amount_still_to_invoice(order: SalesOrder) -> Decimal:
+    """Sales-order amount minus linked invoices. A paid invoice can still leave a remainder of zero."""
+    amount = Decimal("0") if order.order_amount is None else Decimal(str(order.order_amount))
+    gap = amount - nre_linked_invoice_total(order)
+    return gap if gap > 0 else Decimal("0")
+
+
+def nre_invoice_total_by_invoice_date(session, start: date | None, end: date | None) -> Decimal:
+    """NRE invoice totals whose invoice date is in the window, whatever the order date."""
+    from app.eqms.modules.rep_traceability.accounting_invoices import EXCLUDED_INVOICE_NUMBERS
+
+    typed = (
+        session.query(SalesOrder)
+        .filter(
+            SalesOrder.order_type == ORDER_TYPE_NRE_PROJECT,
+            SalesOrder.status != "cancelled",
+        )
+        .all()
+    )
+    total = Decimal("0")
+    for order in typed:
+        if not is_nre_dashboard_order(order):
+            continue
+        group = order.accounting_invoice_group
+        if group is None:
+            continue
+        for inv in group.invoices:
+            if inv.invoice_number in EXCLUDED_INVOICE_NUMBERS or inv.invoice_date is None:
+                continue
+            if start is not None and inv.invoice_date < start:
+                continue
+            if end is not None and inv.invoice_date > end:
+                continue
+            total += Decimal("0") if inv.invoice_total is None else Decimal(str(inv.invoice_total))
+    return total
+
+
+def nre_orders_still_to_invoice(session) -> list[SalesOrder]:
+    """Every NRE order that is not fully invoiced, with no date window."""
+    typed = (
+        session.query(SalesOrder)
+        .filter(
+            SalesOrder.order_type == ORDER_TYPE_NRE_PROJECT,
+            SalesOrder.status != "cancelled",
+        )
+        .all()
+    )
+    chosen = [order for order in typed if is_nre_dashboard_order(order) and nre_amount_still_to_invoice(order) > 0]
+    chosen.sort(key=lambda order: (order.order_date or date.min, order.order_number or ""))
+    return chosen
+
+
 def compute_open_nre_dashboard(
     s,
     *,
@@ -765,6 +840,8 @@ def compute_open_nre_dashboard(
     from app.eqms.modules.rep_traceability.accounting_display import accounting_for_page
 
     accounting = accounting_for_page(s, start=start_date, end=end_date, page="nre")
+    # The page filter is the order date. Invoice totals and the remainder follow
+    # the orders in that window, not unpaid balances and not the invoice date.
     return {
         "orders": orders,
         "customers_by_id": {c.id: c for c in customers},
@@ -776,8 +853,8 @@ def compute_open_nre_dashboard(
             Decimal("0"),
         ),
         "invoiced_awaiting": sum((_awaiting(o) for o in window), Decimal("0")),
-        "still_to_invoice": accounting["still_to_invoice"],
-        "invoice_total": accounting["invoice_total"],
+        "still_to_invoice": sum((nre_amount_still_to_invoice(o) for o in orders), Decimal("0")),
+        "invoice_total": sum((nre_linked_invoice_total(o) for o in orders), Decimal("0")),
         "open_balance": accounting["open_balance"],
         "accounting": accounting,
         "missing_amounts": len(window) - len(amounts),
