@@ -63,8 +63,13 @@ def sales_order_tab_units(order) -> int:
     """Total Units on the customer Sales Orders tab (D69).
 
     Linked distributions win (same helper as the overview). An order with no
-    linked distributions falls back to the sales-order line sum.
+    linked distributions falls back to the sales-order line sum. A distributor
+    billing order is a charge, not a shipment, so its lines add no catheters.
     """
+    from app.eqms.modules.rep_traceability.order_type import ORDER_TYPE_DISTRIBUTOR_BILLING
+
+    if getattr(order, "order_type", None) == ORDER_TYPE_DISTRIBUTOR_BILLING:
+        return 0
     dists = list(getattr(order, "distributions", None) or [])
     if dists:
         return sum_distribution_units(dists)

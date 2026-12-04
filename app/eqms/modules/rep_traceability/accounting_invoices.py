@@ -118,3 +118,92 @@ def load_accounting_invoices(session, csv_path: str | Path) -> None:
             )
         )
     session.flush()
+
+
+def record_accounting_invoice(
+    session,
+    *,
+    invoice_number: str,
+    invoice_date: date | None,
+    invoice_total: Decimal,
+    order_number: str | None = None,
+    payment: str = "Open",
+    open_balance: Decimal | None = None,
+) -> dict:
+    """Add one invoice, or update its total when the same number is already recorded.
+
+    Does not delete other invoices. An invoice already tied to a sales order
+    stays on that order. A new invoice is tied to ``order_number`` when given.
+    """
+    number = (invoice_number or "").strip()
+    if not number:
+        raise AccountingInvoiceLoadError("Invoice number is required.")
+    total = Decimal(invoice_total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    existing = (
+        session.query(AccountingInvoice)
+        .filter(AccountingInvoice.invoice_number == number)
+        .one_or_none()
+    )
+    if existing is not None:
+        previous = existing.invoice_total
+        changed = previous != total
+        if changed:
+            existing.invoice_total = total
+        group = existing.group
+        linked = group.order_number if group is not None else None
+        return {
+            "action": "updated" if changed else "unchanged",
+            "invoice_number": number,
+            "previous_total": previous,
+            "invoice_total": existing.invoice_total,
+            "order_number": linked,
+        }
+
+    sales_order = None
+    if (order_number or "").strip():
+        sales_order = find_sales_order_by_normalized_number(session, order_number)
+        if sales_order is None:
+            raise AccountingInvoiceLoadError(f"No sales order for {order_number}")
+    if sales_order is not None:
+        group = sales_order.accounting_invoice_group
+        if group is None:
+            group = AccountingInvoiceGroup(
+                sales_order_id=sales_order.id,
+                order_number=sales_order.order_number,
+                status="Open",
+                quote_history_order_total=None,
+            )
+            session.add(group)
+            session.flush()
+        elif group.status == "No Invoice":
+            group.status = "Open"
+        linked_number = sales_order.order_number
+    else:
+        group = AccountingInvoiceGroup(
+            sales_order_id=None,
+            order_number=None,
+            status="Open",
+            quote_history_order_total=None,
+        )
+        session.add(group)
+        session.flush()
+        linked_number = None
+    balance = None if open_balance is None else Decimal(open_balance).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    session.add(
+        AccountingInvoice(
+            group_id=group.id,
+            invoice_number=number,
+            invoice_date=invoice_date,
+            invoice_total=total,
+            payment=(payment or "Open").strip() or "Open",
+            open_balance=balance,
+        )
+    )
+    session.flush()
+    return {
+        "action": "created",
+        "invoice_number": number,
+        "previous_total": None,
+        "invoice_total": total,
+        "order_number": linked_number,
+    }

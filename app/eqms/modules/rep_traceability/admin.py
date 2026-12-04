@@ -1964,6 +1964,53 @@ def sales_dashboard():
     )
 
 
+@bp.post("/accounting-invoices")
+@require_permission("sales_orders.edit")
+def accounting_invoice_record():
+    """Record one accounting invoice without replacing the rest of the set."""
+    from datetime import date as date_cls
+    from decimal import Decimal, InvalidOperation
+
+    from flask import jsonify
+
+    from app.eqms.modules.rep_traceability.accounting_invoices import (
+        AccountingInvoiceLoadError,
+        record_accounting_invoice,
+    )
+
+    payload = request.get_json(silent=True) or {}
+    number = (payload.get("invoice_number") or "").strip()
+    raw_date = (payload.get("invoice_date") or "").strip()
+    try:
+        invoice_date = date_cls.fromisoformat(raw_date) if raw_date else None
+        total = Decimal(str(payload.get("invoice_total")))
+    except (InvalidOperation, ValueError, TypeError):
+        return jsonify({"error": "invoice_number, invoice_date, and invoice_total are required."}), 400
+    balance = payload.get("open_balance")
+    try:
+        open_balance = None if balance in (None, "") else Decimal(str(balance))
+    except (InvalidOperation, ValueError, TypeError):
+        return jsonify({"error": "open_balance is not a number."}), 400
+    s = db_session()
+    try:
+        result = record_accounting_invoice(
+            s,
+            invoice_number=number,
+            invoice_date=invoice_date,
+            invoice_total=total,
+            order_number=(payload.get("order_number") or "").strip() or None,
+            payment=(payload.get("payment") or "Open"),
+            open_balance=open_balance,
+        )
+        s.commit()
+    except AccountingInvoiceLoadError as exc:
+        s.rollback()
+        return jsonify({"error": str(exc)}), 400
+    result["previous_total"] = None if result["previous_total"] is None else str(result["previous_total"])
+    result["invoice_total"] = str(result["invoice_total"])
+    return jsonify(result)
+
+
 def _sales_order_pdf_ids(session, order_ids: list[int]) -> dict[int, int]:
     """Prefer the sales-order page already stored on the order."""
     from app.eqms.modules.rep_traceability.accounting_display import SALES_ORDER_PDF_TYPES
