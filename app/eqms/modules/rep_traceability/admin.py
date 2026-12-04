@@ -1964,6 +1964,17 @@ def sales_dashboard():
     )
 
 
+@bp.get("/sales-orders/log.json")
+@require_permission("sales_orders.view")
+def sales_orders_log_json():
+    """Rows for the sales-order workbook. Not shown on the dashboard."""
+    from flask import jsonify
+
+    from app.eqms.modules.rep_traceability.service import sales_order_log_rows
+
+    return jsonify({"orders": sales_order_log_rows(db_session())})
+
+
 @bp.post("/accounting-invoices")
 @require_permission("sales_orders.edit")
 def accounting_invoice_record():

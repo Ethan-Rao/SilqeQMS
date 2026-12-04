@@ -924,3 +924,45 @@ def is_nre_rekey_candidate(s, customer: Customer) -> bool:
         return False
     return True
 
+
+CLEARTRACT_CATALOGS = (
+    "211410SPT",
+    "211610SPT",
+    "211810SPT",
+    "212010SPT",
+    "212210SPT",
+)
+
+
+def customer_sku_breakdown(distributions) -> list[dict]:
+    """Five ClearTract catalogs on every customer, then any other SKU that has units.
+
+    A stored item code or an older catalog is mapped onto the five before the total.
+    A size with no units stays on the list at zero.
+    """
+    from app.eqms.modules.shipstation_sync.parsers import canonicalize_sku
+
+    totals = {sku: 0 for sku in CLEARTRACT_CATALOGS}
+    extras: dict[str, int] = {}
+    for entry in distributions:
+        lines = list(getattr(entry, "lines", None) or [])
+        slots = (
+            [(line.sku, int(line.quantity or 0)) for line in lines]
+            if lines
+            else [(getattr(entry, "sku", None), int(getattr(entry, "quantity", 0) or 0))]
+        )
+        for raw, qty in slots:
+            mapped = canonicalize_sku(raw or "")
+            if mapped in totals:
+                totals[mapped] += qty
+            elif raw and qty:
+                key = str(raw)
+                extras[key] = extras.get(key, 0) + qty
+    rows = [{"sku": sku, "units": totals[sku]} for sku in CLEARTRACT_CATALOGS]
+    rows.extend(
+        {"sku": sku, "units": units}
+        for sku, units in sorted(extras.items())
+        if units
+    )
+    return rows
+

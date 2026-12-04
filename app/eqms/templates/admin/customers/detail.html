@@ -115,7 +115,12 @@
             {% endif %}
             {% if customer.customer_code %}
               <dt>Customer #</dt>
-              <dd><code>{{ customer.customer_code|e }}</code></dd>
+              <dd>
+                <code>{{ customer.customer_code|e }}</code>
+                {% if customer.customer_code|upper == "MARATHON" %}
+                <div>GPO: Marathon Medical</div>
+                {% endif %}
+              </dd>
             {% endif %}
             {% if customer.primary_rep_id %}
               <dt>Primary Rep</dt>

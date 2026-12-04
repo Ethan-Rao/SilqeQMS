@@ -59,6 +59,45 @@ REMAINING_ON_INVENTORY_COUNT = {
 }
 
 
+def sales_order_log_rows(session) -> list[dict]:
+    """One row per sales order for the workbook Ethan asked for on 4 December 2026."""
+    from app.eqms.modules.rep_traceability.models import SalesOrder
+    from app.eqms.modules.rep_traceability.order_type import ORDER_TYPE_LABELS
+
+    orders = session.query(SalesOrder).order_by(SalesOrder.order_number.asc(), SalesOrder.id.asc()).all()
+    rows = []
+    for order in orders:
+        group = order.accounting_invoice_group
+        invoices = sorted(group.invoices, key=lambda inv: inv.invoice_number) if group else []
+        detail = []
+        for dist in sorted(order.distributions or [], key=lambda item: (item.ship_date, item.id)):
+            slots = list(dist.lines or []) or [dist]
+            for slot in slots:
+                detail.append(f"{slot.sku} x{int(slot.quantity or 0)} {slot.lot_number or ''}".strip())
+        code = ""
+        if order.customer is not None and order.customer.customer_code:
+            code = order.customer.customer_code.strip().upper()
+        invoice_total = sum((inv.invoice_total or 0) for inv in invoices)
+        open_balance = sum((inv.open_balance or 0) for inv in invoices)
+        rows.append({
+            "order_number": order.order_number,
+            "order_date": order.order_date.isoformat() if order.order_date else "",
+            "customer": order.customer.facility_name if order.customer else "",
+            "order_type": ORDER_TYPE_LABELS.get(order.order_type or "", order.order_type or ""),
+            "order_amount": "" if order.order_amount is None else str(order.order_amount),
+            "quote_history_total": "" if group is None or group.quote_history_order_total is None else str(group.quote_history_order_total),
+            "invoice_status": group.status if group is not None else "",
+            "invoice_numbers": ", ".join(inv.invoice_number for inv in invoices),
+            "invoice_dates": ", ".join(inv.invoice_date.isoformat() for inv in invoices if inv.invoice_date),
+            "invoice_total": "" if not invoices else str(invoice_total),
+            "open_balance": "" if not invoices else str(open_balance),
+            "shipments": len(order.distributions or []),
+            "shipment_detail": "; ".join(detail),
+            "note": "GPO: Marathon Medical" if code == "MARATHON" else "",
+        })
+    return rows
+
+
 def sales_order_tab_units(order) -> int:
     """Total Units on the customer Sales Orders tab (D69).
 

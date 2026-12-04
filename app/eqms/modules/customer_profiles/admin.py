@@ -353,16 +353,9 @@ def customer_detail(customer_id: int):
     first_order = min((e.ship_date for e in all_distributions if e.ship_date), default=None)
     last_order = max((e.ship_date for e in all_distributions if e.ship_date), default=None)
 
-    # SKU breakdown — all distributions (line-aware via relationship when present)
-    sku_totals: dict[str, int] = {}
-    for e in all_distributions:
-        lines = list(getattr(e, "lines", None) or [])
-        if lines:
-            for line in lines:
-                sku_totals[line.sku] = sku_totals.get(line.sku, 0) + int(line.quantity or 0)
-        elif e.sku:
-            sku_totals[e.sku] = sku_totals.get(e.sku, 0) + int(e.quantity or 0)
-    sku_breakdown = [{"sku": sku, "units": units} for sku, units in sorted(sku_totals.items(), key=lambda kv: kv[1], reverse=True)]
+    from app.eqms.modules.customer_profiles.service import customer_sku_breakdown
+
+    sku_breakdown = customer_sku_breakdown(all_distributions)
 
     # Customer stats dict
     customer_stats = {
