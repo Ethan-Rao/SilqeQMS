@@ -748,8 +748,16 @@ def nre_invoice_total_by_invoice_date(session, start: date | None, end: date | N
     return total
 
 
-def nre_orders_still_to_invoice(session) -> list[SalesOrder]:
-    """Every NRE order that is not fully invoiced, with no date window."""
+def nre_orders_still_to_invoice(
+    session,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+) -> list[SalesOrder]:
+    """NRE orders that are not fully invoiced.
+
+    ``start`` and ``end`` limit the order date. A missing bound leaves that side open.
+    """
     typed = (
         session.query(SalesOrder)
         .filter(
@@ -759,6 +767,19 @@ def nre_orders_still_to_invoice(session) -> list[SalesOrder]:
         .all()
     )
     chosen = [order for order in typed if is_nre_dashboard_order(order) and nre_amount_still_to_invoice(order) > 0]
+
+    def in_window(order: SalesOrder) -> bool:
+        if start is None and end is None:
+            return True
+        if order.order_date is None:
+            return False
+        if start is not None and order.order_date < start:
+            return False
+        if end is not None and order.order_date > end:
+            return False
+        return True
+
+    chosen = [order for order in chosen if in_window(order)]
     chosen.sort(key=lambda order: (order.order_date or date.min, order.order_number or ""))
     return chosen
 

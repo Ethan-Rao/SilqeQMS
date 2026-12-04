@@ -317,3 +317,56 @@ def test_brief_tracker_omits_entries_already_shown_as_orders(app):
         descriptions = [e.description for e in open_tracker_entries(s)]
 
     assert descriptions == ["Biliary Stents"]
+
+
+def test_brief_still_to_invoice_list_is_q4_2026(app):
+    """2025 orders stay off the Q4 2026 brief, even when they are not fully invoiced."""
+    from datetime import date
+    from decimal import Decimal
+
+    from app.eqms.modules.customer_profiles.models import Customer
+    from app.eqms.modules.nre_projects.service import nre_orders_still_to_invoice
+    from app.eqms.modules.rep_traceability.models import SalesOrder
+    from app.eqms.modules.rep_traceability.order_type import ORDER_TYPE_NRE_PROJECT
+
+    with session_scope(app) as s:
+        cust = Customer(facility_name="Quarter Co", company_key="quarter-co", customer_type="nre")
+        s.add(cust)
+        s.flush()
+        s.add_all(
+            [
+                SalesOrder(
+                    order_number="0000901",
+                    order_date=date(2025, 8, 13),
+                    customer_id=cust.id,
+                    source="manual",
+                    status="completed",
+                    order_amount=Decimal("3245.00"),
+                    order_type=ORDER_TYPE_NRE_PROJECT,
+                ),
+                SalesOrder(
+                    order_number="0000902",
+                    order_date=date(2026, 9, 21),
+                    customer_id=cust.id,
+                    source="manual",
+                    status="completed",
+                    order_amount=Decimal("7570.00"),
+                    order_type=ORDER_TYPE_NRE_PROJECT,
+                ),
+                SalesOrder(
+                    order_number="0000903",
+                    order_date=date(2026, 10, 16),
+                    customer_id=cust.id,
+                    source="manual",
+                    status="completed",
+                    order_amount=Decimal("8200.00"),
+                    order_type=ORDER_TYPE_NRE_PROJECT,
+                ),
+            ]
+        )
+        s.flush()
+        listed = nre_orders_still_to_invoice(
+            s, start=date(2026, 10, 1), end=date(2026, 12, 31)
+        )
+
+    assert [order.order_number for order in listed] == ["0000903"]

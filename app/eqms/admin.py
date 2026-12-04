@@ -556,6 +556,7 @@ def weekly_brief_send():
 
     from app.eqms.modules.nre_projects.service import (
         nre_amount_still_to_invoice,
+        nre_default_end,
         nre_invoice_total_by_invoice_date,
         nre_orders_still_to_invoice,
     )
@@ -583,7 +584,10 @@ def weekly_brief_send():
     for row in needs:
         row["shipped_on"] = dist_ship.get(row["order_id"]) or order_ship.get(row["order_id"])
 
-    still_orders = nre_orders_still_to_invoice(s)
+    # The NRE list and its Still to Invoice card are this quarter by order date.
+    # A 2025 order that was never fully invoiced does not belong under Q4 2026.
+    quarter_end = nre_default_end(today)
+    still_orders = nre_orders_still_to_invoice(s, start=quarter_start, end=quarter_end)
     still_ids = [order.id for order in still_orders]
     tracker_status = {}
     if still_ids:
