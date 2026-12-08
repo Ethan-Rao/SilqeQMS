@@ -1,0 +1,129 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import breadcrumbs %}
+{% block title %}Equipment & Supplies{% endblock %}
+{% set STATE_ORDER = {'overdue': 4, 'due_soon': 3, 'unscheduled': 2, 'ok': 1, 'none': 0} %}
+{% block content %}
+  {{ breadcrumbs([
+    {"label": "Dashboard", "url": url_for("admin.index")},
+    {"label": "Equipment & Supplies", "url": None},
+  ]) }}
+
+  {% if show_equipment %}
+  {% set ctx = equipment_ctx %}
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+      <h1 style="margin-top:0;">Equipment</h1>
+      <a class="button button--secondary" href="{{ url_for('equipment.equipment_list') }}">Open the equipment list</a>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin:14px 0;">
+      <div style="flex:1; min-width:140px; padding:12px 14px; border-radius:8px; background:rgba(61,220,151,0.10); border:1px solid rgba(61,220,151,0.25);">
+        <div style="font-size:22px; font-weight:700;">{{ ctx.summary.active }}</div>
+        <div class="muted" style="font-size:12px;">Active</div>
+      </div>
+      <div style="flex:1; min-width:140px; padding:12px 14px; border-radius:8px; background:rgba(180,35,24,0.10); border:1px solid rgba(180,35,24,0.25);">
+        <div style="font-size:22px; font-weight:700;">{{ ctx.summary.cal_overdue }}</div>
+        <div class="muted" style="font-size:12px;">Overdue (CAL)</div>
+      </div>
+      <div style="flex:1; min-width:140px; padding:12px 14px; border-radius:8px; background:rgba(180,35,24,0.10); border:1px solid rgba(180,35,24,0.25);">
+        <div style="font-size:22px; font-weight:700;">{{ ctx.summary.pm_overdue }}</div>
+        <div class="muted" style="font-size:12px;">Overdue (PM)</div>
+      </div>
+      <div style="flex:1; min-width:140px; padding:12px 14px; border-radius:8px; background:rgba(154,103,0,0.10); border:1px solid rgba(154,103,0,0.25);">
+        <div style="font-size:22px; font-weight:700;">{{ ctx.summary.due_soon }}</div>
+        <div class="muted" style="font-size:12px;">Due soon (CAL or PM)</div>
+      </div>
+    </div>
+    <p class="muted">Showing {{ ctx.equipment|length }} of {{ ctx.total }} active items.</p>
+    {% if ctx.equipment %}
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Equip Code</th>
+          <th>Status</th>
+          <th>Description</th>
+          <th>Location</th>
+          <th>Service Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in ctx.equipment %}
+          {% set cal_st = ctx.due_status(e.cal_due_date, e.cal_interval_text, ctx.today, e.last_cal_date) %}
+          {% set pm_st = ctx.due_status(e.pm_due_date, e.pm_interval_text, ctx.today, e.last_pm_date) %}
+          {% set worst = cal_st if STATE_ORDER[cal_st.state] >= STATE_ORDER[pm_st.state] else pm_st %}
+          <tr>
+            <td><a href="{{ url_for('equipment.equipment_detail', equipment_id=e.id) }}">{{ e.equip_code|e }}</a></td>
+            <td>{{ e.status|e }}</td>
+            <td>{{ (e.description or "")|e }}</td>
+            <td>{{ (e.location or "")|e }}</td>
+            <td>{{ worst.label }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">No equipment found.</p>
+    {% endif %}
+  </div>
+  <div style="height:14px;"></div>
+  {% endif %}
+
+  {% if show_supplies %}
+  {% set ctx = supplies_ctx %}
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+      <h1 style="margin-top:0;">Supplies</h1>
+      <a class="button button--secondary" href="{{ url_for('supplies.supplies_list') }}">Open the supplies list</a>
+    </div>
+    {% if ctx.pathway_inventory %}
+      <h2 style="font-size:1.05rem;">Pathway Available Inventory</h2>
+      {% if ctx.pathway_inventory_date %}<p class="muted">As of {{ ctx.pathway_inventory_date }}</p>{% endif %}
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Item Code</th>
+            <th>Description</th>
+            <th>Vendor</th>
+            <th>Available Qty</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in ctx.pathway_inventory %}
+          <tr>
+            <td><code>{{ item.item_code }}</code></td>
+            <td>{{ item.description }}</td>
+            <td>{{ item.vendor }}</td>
+            <td>
+              {% if item.qty is not none %}{{ "{:,}".format(item.qty | int) }} {{ item.uom }}{% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+    {% if ctx.supplies %}
+      <table class="table" style="margin-top:14px;">
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Description</th>
+            <th>Status</th>
+            <th>Manufacturer</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for supply in ctx.supplies %}
+          <tr>
+            <td><a href="{{ url_for('supplies.supplies_detail', supply_id=supply.id) }}"><code>{{ supply.supply_code|e }}</code></a></td>
+            <td>{{ supply.description|default("—")|e }}</td>
+            <td>{{ supply.status|e }}</td>
+            <td>{{ supply.manufacturer|default("—")|e }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">No supplies found.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+{% endblock %}

@@ -99,6 +99,202 @@ def index():
     return render_template("admin/index.html", training_overdue_count=training_overdue_count)
 
 
+PRODUCT_DRAWINGS = (
+    ("SLQ-6000", "B"),
+    ("SLQ-6002", "B"),
+    ("SLQ-6004", "B"),
+    ("SLQ-6017", "B"),
+    ("SLQ-6018", "B"),
+    ("SLQ-211410SPT", "D"),
+    ("SLQ-211610SPT", "D"),
+    ("SLQ-211810SPT", "D"),
+    ("SLQ-212010SPT", "A"),
+    ("SLQ-212210SPT", "A"),
+)
+
+
+def _revision_in_filename(filename: str, revision: str) -> bool:
+    import re
+
+    return re.search(
+        rf"(?i)(?:^|[\s_\-]|rev(?:ision)?\.?\s*){re.escape(revision)}(?![A-Za-z0-9])",
+        filename or "",
+    ) is not None
+
+
+@bp.get("/product-specifications")
+@require_any_permission("admin.view", "staff.view")
+def product_specifications():
+    """Product specification and the ten catheter drawings. Folders are found by name."""
+    from app.eqms.modules.admin_docs.models import AdminDocFolder
+    from app.eqms.modules.document_control.models import Document
+
+    s = db_session()
+    q = (request.args.get("q") or "").strip()
+    needle = q.lower()
+
+    released = (
+        s.query(Document)
+        .filter(Document.doc_number == "PS-0006", Document.status == "Released")
+        .order_by(Document.id.asc())
+        .all()
+    )
+    show_spec = not needle or needle in "ps-0006" or "ps-0006" in needle
+
+    folders = (
+        s.query(AdminDocFolder)
+        .filter(AdminDocFolder.library_key == "regulatory_standards")
+        .all()
+    )
+    by_name: dict[str, list] = {}
+    for folder in folders:
+        by_name.setdefault(folder.name, []).append(folder)
+
+    drawings = []
+    for number, revision in PRODUCT_DRAWINGS:
+        chosen = None
+        for folder in by_name.get(number, []):
+            for doc in folder.documents:
+                if not _revision_in_filename(doc.filename, revision):
+                    continue
+                if number.lower() in (doc.filename or "").lower():
+                    chosen = doc
+                    break
+            if chosen:
+                break
+        label = f"{number} Rev {revision}"
+        hay = f"{number} {label} {(chosen.filename if chosen else '')}".lower()
+        if needle and needle not in hay and needle not in number.lower():
+            continue
+        drawings.append({"number": number, "revision": revision, "file": chosen})
+
+    return render_template(
+        "admin/product_specifications.html",
+        q=q,
+        show_spec=show_spec,
+        ps0006=released[0] if released else None,
+        drawings=drawings,
+    )
+
+
+@bp.get("/equipment-supplies")
+@require_any_permission("equipment.view", "supplies.view")
+def equipment_and_supplies():
+    """Equipment list and supplies list on one page. The records stay in separate sections."""
+    user = getattr(g, "current_user", None)
+    show_equipment = user_has_permission(user, "equipment.view")
+    show_supplies = user_has_permission(user, "supplies.view")
+    equipment_ctx = _equipment_section() if show_equipment else None
+    supplies_ctx = _supplies_section() if show_supplies else None
+    return render_template(
+        "admin/equipment_supplies.html",
+        show_equipment=show_equipment,
+        show_supplies=show_supplies,
+        equipment_ctx=equipment_ctx,
+        supplies_ctx=supplies_ctx,
+    )
+
+
+def _equipment_section() -> dict:
+    from app.eqms.modules.equipment.models import Equipment
+    from app.eqms.modules.equipment.service import due_status
+
+    s = db_session()
+    today = date.today()
+    q = s.query(Equipment).filter(Equipment.status == "Active")
+    total = q.count()
+    equipment = q.order_by(Equipment.equip_code.asc()).limit(50).all()
+    summary = {
+        "active": 0,
+        "cal_overdue": 0,
+        "pm_overdue": 0,
+        "due_soon": 0,
+    }
+    rows = (
+        s.query(
+            Equipment.cal_due_date,
+            Equipment.pm_due_date,
+            Equipment.cal_interval_text,
+            Equipment.pm_interval_text,
+            Equipment.status,
+            Equipment.last_cal_date,
+            Equipment.last_pm_date,
+        )
+        .filter(Equipment.status == "Active")
+        .all()
+    )
+    for cal_due, pm_due, cal_it, pm_it, _st, last_cal, last_pm in rows:
+        summary["active"] += 1
+        cal = due_status(cal_due, cal_it, today, last_cal)
+        pm = due_status(pm_due, pm_it, today, last_pm)
+        if cal["state"] == "overdue":
+            summary["cal_overdue"] += 1
+        if pm["state"] == "overdue":
+            summary["pm_overdue"] += 1
+        if cal["state"] == "due_soon" or pm["state"] == "due_soon":
+            summary["due_soon"] += 1
+    return {
+        "equipment": equipment,
+        "total": total,
+        "summary": summary,
+        "today": today,
+        "due_status": due_status,
+    }
+
+
+def _supplies_section() -> dict:
+    from flask import current_app
+
+    from app.eqms.modules.supplies.models import Supply
+    from app.eqms.storage import storage_from_config
+
+    s = db_session()
+    pathway_inventory: list[dict] = []
+    pathway_inventory_date = None
+    try:
+        from app.eqms.modules.admin_docs.models import AdminDocFile
+
+        inv_file = (
+            s.query(AdminDocFile)
+            .filter(AdminDocFile.library_key == "supplies_inventory", AdminDocFile.folder_id.is_(None))
+            .order_by(AdminDocFile.id.desc())
+            .first()
+        )
+        if inv_file:
+            import io
+
+            import openpyxl
+
+            storage = storage_from_config(current_app.config)
+            raw = storage.get_bytes(inv_file.storage_key)
+            wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+            ws = wb.worksheets[0]
+            for i, row in enumerate(ws.iter_rows(values_only=True)):
+                if i == 0:
+                    continue
+                item_code, description, vendor = row[1], row[2], row[3]
+                uom, qty = row[6], row[7]
+                if item_code is None and description is None:
+                    continue
+                pathway_inventory.append({
+                    "item_code": str(item_code) if item_code is not None else "—",
+                    "description": description or "—",
+                    "vendor": vendor or "—",
+                    "qty": qty,
+                    "uom": uom or "",
+                })
+            wb.close()
+            pathway_inventory_date = inv_file.description
+    except Exception:  # noqa: BLE001
+        pathway_inventory = []
+    supplies = s.query(Supply).order_by(Supply.supply_code.asc()).all()
+    return {
+        "supplies": supplies,
+        "pathway_inventory": pathway_inventory,
+        "pathway_inventory_date": pathway_inventory_date,
+    }
+
+
 def _add_months(d: date, months: int) -> date:
     """Return d shifted forward by `months` calendar months (clamped day)."""
     m = d.month - 1 + months

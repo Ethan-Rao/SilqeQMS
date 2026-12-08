@@ -1,0 +1,69 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import breadcrumbs %}
+{% block title %}Product Specifications{% endblock %}
+{% block content %}
+  {{ breadcrumbs([
+    {"label": "Dashboard", "url": url_for("admin.index")},
+    {"label": "Product Specifications", "url": None},
+  ]) }}
+  <div class="card">
+    <h1 style="margin-top:0;">Product Specifications</h1>
+    <form method="get" action="{{ url_for('admin.product_specifications') }}" role="search" style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-top:12px;">
+      <div style="flex:1; min-width:240px;">
+        <label class="label" for="spec-q">Filter</label>
+        <input id="spec-q" name="q" type="search" value="{{ q|e }}" placeholder="Document number or file name, for example SLQ-6000" />
+      </div>
+      <button class="button" type="submit">Filter</button>
+      {% if q %}<a class="button button--secondary" href="{{ url_for('admin.product_specifications') }}">Clear</a>{% endif %}
+    </form>
+  </div>
+
+  <div style="height:14px;"></div>
+
+  {% if show_spec %}
+  <div class="card">
+    <h2 style="margin-top:0;">Product specification</h2>
+    {% if ps0006 %}
+      <p>
+        <a href="{{ url_for('doc_control.document_detail', doc_id=ps0006.id) }}">
+          {{ ps0006.doc_number|e }}{% if ps0006.current_revision %} Rev {{ ps0006.current_revision.revision|e }}{% endif %}
+        </a>
+        — {{ ps0006.title|e }}
+      </p>
+    {% else %}
+      <p>PS-0006 Revision I is not released.</p>
+    {% endif %}
+  </div>
+  <div style="height:14px;"></div>
+  {% endif %}
+
+  <div class="card">
+    <h2 style="margin-top:0;">Product drawings</h2>
+    {% if drawings %}
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Document</th>
+            <th>File</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for drawing in drawings %}
+          <tr>
+            <td>{{ drawing.number|e }} Rev {{ drawing.revision|e }}</td>
+            <td>
+              {% if drawing.file %}
+                <a href="{{ url_for('admin_docs.admin_docs_document_view', doc_id=drawing.file.id) }}">{{ drawing.file.filename|e }}</a>
+              {% else %}
+                <span class="muted">The file is not in the folder named {{ drawing.number|e }}.</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">No product drawing matches that filter.</p>
+    {% endif %}
+  </div>
+{% endblock %}
