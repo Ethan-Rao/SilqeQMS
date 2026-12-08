@@ -1,0 +1,34 @@
+{% extends "_layout.html" %}
+{% from "_macros.html" import breadcrumbs %}
+{% block title %}Memos{% endblock %}
+{% block content %}
+  {{ breadcrumbs([
+    {"label": "Dashboard", "url": url_for("admin.index")},
+    {"label": "Memos", "url": None},
+  ]) }}
+  <div class="card">
+    <h1 style="margin-top:0;">Memos</h1>
+    {% if not folder_found %}
+      <p>The Memos folder is not in Design &amp; Development Records.</p>
+    {% elif files %}
+      <table class="table">
+        <thead>
+          <tr>
+            <th>File</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for doc in files %}
+          <tr>
+            <td>
+              <a href="{{ url_for('admin_docs.admin_docs_document_view', doc_id=doc.id) }}">{{ doc.filename|e }}</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">The Memos folder has no files.</p>
+    {% endif %}
+  </div>
+{% endblock %}

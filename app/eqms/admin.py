@@ -177,6 +177,25 @@ def product_specifications():
     )
 
 
+@bp.get("/memos")
+@require_any_permission("admin.view", "staff.view")
+def memos():
+    """Files in the Design & Development Records folder named Memos. The folder is found by name."""
+    from app.eqms.modules.admin_docs.models import AdminDocFolder
+
+    s = db_session()
+    folders = (
+        s.query(AdminDocFolder)
+        .filter(AdminDocFolder.library_key == "dhfs", AdminDocFolder.name == "Memos")
+        .all()
+    )
+    files = []
+    for folder in folders:
+        files.extend(folder.documents)
+    files.sort(key=lambda doc: (doc.filename or "").lower())
+    return render_template("admin/memos.html", files=files, folder_found=bool(folders))
+
+
 @bp.get("/equipment-supplies")
 @require_any_permission("equipment.view", "supplies.view")
 def equipment_and_supplies():

@@ -40,6 +40,11 @@
         </a>
         {% endif %}
         {% if has_any_perm("admin.view", "staff.view") %}
+        <a class="card card--link dash-card" href="{{ url_for('admin.memos') }}">
+          <h3 class="dash-card-title">Memos</h3>
+        </a>
+        {% endif %}
+        {% if has_any_perm("admin.view", "staff.view") %}
         <a class="card card--link dash-card" href="{{ url_for('admin.quality_objectives') }}">
           <h3 class="dash-card-title">Quality Planning</h3>
         </a>
