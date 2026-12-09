@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from datetime import date, datetime, time, timedelta
 
 from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
@@ -113,25 +114,146 @@ PRODUCT_DRAWINGS = (
 )
 
 
-def _revision_in_filename(filename: str, revision: str) -> bool:
-    import re
+SPEC_TITLE = "Product Specification and Trace Matrix, SILQ ClearTract Catheters"
 
+# Records named in PS-0006 other than the specification and the ten drawings.
+# A blank revision means the specification does not name one.
+ASSOCIATED_RECORDS = (
+    ("TR-SLQ-0012", "A"),
+    ("TR-0071", "B"),
+    ("TR-SLQ-0025", "A"),
+    ("TR-SLQ-0033", "A"),
+    ("TR-SLQ-0015", "B"),
+    ("TR-SLQ-0020", "A"),
+    ("TR-SLQ-0013", "A"),
+    ("TR-SLQ-0014", "A"),
+    ("TR-SLQ-0027", "A"),
+    ("TR-SLQ-0010", "A"),
+    ("TR-SLQ-0011", "A"),
+    ("TP-SLQ-0018", "B"),
+    ("CA-00074", ""),
+    ("TM-0003", "D"),
+    ("MP-SLQ-0002", "C"),
+    ("WP-14055A", ""),
+    ("SLQ-0001", "B"),
+    ("SLQ-5012", ""),
+    ("SLQ-5013", "A"),
+    ("SLQ-5014", "A"),
+    ("SLQ-5015", "A"),
+    ("PWI-7379", "0"),
+    ("SLQ-4007", "B"),
+    ("SLQ-LB-4008", "B"),
+    ("SLQ-LB-4009", "B"),
+    ("SLQ-LB-4010", "B"),
+)
+
+
+def _revision_in_filename(filename: str, revision: str) -> bool:
+    if not revision:
+        return True
     return re.search(
         rf"(?i)(?:^|[\s_\-]|rev(?:ision)?\.?\s*){re.escape(revision)}(?![A-Za-z0-9])",
         filename or "",
     ) is not None
 
 
+def _starts_with_number(filename: str, number: str) -> bool:
+    return (filename or "").lower().startswith(number.lower())
+
+
+def _tidy_title(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip(" -_")
+
+
+def _descriptive_title(filename: str, number: str, revision: str) -> str:
+    """The part of the filename that is not the extension, number, or revision."""
+    stem = (filename or "").rsplit(".", 1)[0]
+    if "_-_" in stem:
+        return _tidy_title(stem.split("_-_", 1)[1].replace("_", " "))
+    if " - " in stem:
+        return _tidy_title(stem.split(" - ", 1)[1])
+    rest = stem
+    if number:
+        rest = re.sub(re.escape(number), "", rest, count=1, flags=re.I)
+    if revision:
+        rest = re.sub(
+            rf"(?i)(?:^|[\s_\-])rev(?:ision)?[.\s_\-]*{re.escape(revision)}(?![A-Za-z0-9])",
+            " ",
+            rest,
+        )
+        rest = re.sub(rf"(?i)(?:^|[\s_\-]){re.escape(revision)}(?![A-Za-z0-9])", " ", rest)
+    return _tidy_title(rest.replace("_", " "))
+
+
+def _best_file(files, number: str, revision: str):
+    def score(doc):
+        title = _descriptive_title(doc.filename, number, revision)
+        name = (doc.filename or "").lower()
+        return (
+            len(title),
+            1 if name.endswith(".pdf") else 0,
+            1 if doc.library_key in {"risk_management", "dhfs", "regulatory_standards"} else 0,
+            -doc.id,
+        )
+
+    return max(files, key=score) if files else None
+
+
+def _files_for_number(files, number: str, revision: str):
+    chosen = []
+    for doc in files:
+        name = doc.filename or ""
+        if not _starts_with_number(name, number):
+            continue
+        if revision and not _revision_in_filename(name, revision):
+            continue
+        if number.upper() == "PWI-7379" and "protocol" in name.lower():
+            continue
+        chosen.append(doc)
+    return chosen
+
+
+def _westpak_files(files):
+    chosen = []
+    for doc in files:
+        name = (doc.filename or "").lower()
+        if "wp-14055a" in name or ("westpak" in name and "14055" in name):
+            chosen.append(doc)
+    return chosen
+
+
+def _row_matches(document: str, title: str, needle: str) -> bool:
+    if not needle:
+        return True
+    haystack = f"{document} {title}".lower()
+    return needle in haystack
+
+
+def _linked_row(document: str, title: str, href: str) -> dict:
+    return {"document": document, "title": title, "href": href}
+
+
 @bp.get("/product-specifications")
 @require_any_permission("admin.view", "staff.view")
 def product_specifications():
-    """Product specification and the ten catheter drawings. Folders are found by name."""
-    from app.eqms.modules.admin_docs.models import AdminDocFolder
+    """Revision H, the ten drawings, and the records the specification cites."""
+    from app.eqms.modules.admin_docs.models import AdminDocFile, AdminDocFolder
     from app.eqms.modules.document_control.models import Document
 
     s = db_session()
-    q = (request.args.get("q") or "").strip()
-    needle = q.lower()
+    needle = (request.args.get("q") or "").strip().lower()
+    files = s.query(AdminDocFile).order_by(AdminDocFile.id.asc()).all()
+
+    specifications = []
+    rev_h = _best_file(_files_for_number(files, "PS-0006", "H"), "PS-0006", "H")
+    if rev_h and _row_matches("PS-0006 Rev H", SPEC_TITLE, needle):
+        specifications.append(
+            _linked_row(
+                "PS-0006 Rev H",
+                SPEC_TITLE,
+                url_for("admin_docs.admin_docs_document_view", doc_id=rev_h.id),
+            )
+        )
 
     released = (
         s.query(Document)
@@ -139,41 +261,89 @@ def product_specifications():
         .order_by(Document.id.asc())
         .all()
     )
-    show_spec = not needle or needle in "ps-0006" or "ps-0006" in needle
-
-    folders = (
-        s.query(AdminDocFolder)
-        .filter(AdminDocFolder.library_key == "regulatory_standards")
-        .all()
-    )
-    by_name: dict[str, list] = {}
-    for folder in folders:
-        by_name.setdefault(folder.name, []).append(folder)
+    for document in released:
+        revision = document.current_revision.revision if document.current_revision else ""
+        if (revision or "").upper() != "I":
+            continue
+        title = document.title or SPEC_TITLE
+        label = "PS-0006 Rev I"
+        if _row_matches(label, title, needle):
+            specifications.append(
+                _linked_row(
+                    label,
+                    title,
+                    url_for("doc_control.document_detail", doc_id=document.id),
+                )
+            )
+        break
 
     drawings = []
     for number, revision in PRODUCT_DRAWINGS:
-        chosen = None
-        for folder in by_name.get(number, []):
-            for doc in folder.documents:
-                if not _revision_in_filename(doc.filename, revision):
-                    continue
-                if number.lower() in (doc.filename or "").lower():
-                    chosen = doc
-                    break
-            if chosen:
-                break
         label = f"{number} Rev {revision}"
-        hay = f"{number} {label} {(chosen.filename if chosen else '')}".lower()
-        if needle and needle not in hay and needle not in number.lower():
+        chosen = _best_file(_files_for_number(files, number, revision), number, revision)
+        title = (_descriptive_title(chosen.filename, number, revision) if chosen else "") or label
+        if not _row_matches(label, title, needle):
             continue
-        drawings.append({"number": number, "revision": revision, "file": chosen})
+        drawings.append(
+            {
+                "document": label,
+                "title": title,
+                "href": url_for("admin_docs.admin_docs_document_view", doc_id=chosen.id) if chosen else "",
+            }
+        )
+
+    associated = []
+    for number, revision in ASSOCIATED_RECORDS:
+        if number == "WP-14055A":
+            matches = _westpak_files(files)
+        else:
+            matches = _files_for_number(files, number, revision)
+        chosen = _best_file(matches, number, revision)
+        if chosen is None:
+            continue
+        label = f"{number} Rev {revision}" if revision else number
+        title = _descriptive_title(chosen.filename, number, revision) or label
+        if not _row_matches(label, title, needle):
+            continue
+        associated.append(
+            _linked_row(
+                label,
+                title,
+                url_for("admin_docs.admin_docs_document_view", doc_id=chosen.id),
+            )
+        )
+
+    memo_label = "Partial Catheter Distribution Assessment, 5 October 2026"
+    memo_files = []
+    memo_folders = (
+        s.query(AdminDocFolder)
+        .filter(AdminDocFolder.library_key == "dhfs", AdminDocFolder.name == "Memos")
+        .all()
+    )
+    for folder in memo_folders:
+        for doc in folder.documents:
+            name = (doc.filename or "").lower()
+            if "partial" in name and "assessment" in name:
+                memo_files.append(doc)
+    memo = _best_file(memo_files, "", "")
+    if memo is not None:
+        memo_title = _descriptive_title(memo.filename, "", "") or memo_label
+        if _row_matches(memo_label, memo_title, needle):
+            associated.append(
+                _linked_row(
+                    memo_label,
+                    memo_title,
+                    url_for("admin_docs.admin_docs_document_view", doc_id=memo.id),
+                )
+            )
+    associated.sort(key=lambda row: row["document"].lower())
 
     return render_template(
         "admin/product_specifications.html",
-        q=q,
-        show_spec=show_spec,
-        ps0006=released[0] if released else None,
+        q=(request.args.get("q") or "").strip(),
+        specifications=specifications,
         drawings=drawings,
+        associated=associated,
     )
 
 
